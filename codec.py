@@ -343,7 +343,7 @@ def outbound(
 ) -> Tuple[str, List[Tuple[str, Any]], List[str], Optional[str]]:
     """把麦麦出站消息转换为 Native 发送参数。
 
-    文本与媒体按原顺序保留；@ 与本条消息的引用关系单独返回。
+    连续文本合并后按长度拆分，媒体保留顺序；@ 与引用关系单独返回。
 
     Args:
         message: 麦麦出站消息字典。
@@ -373,6 +373,15 @@ def outbound(
     if not target:
         raise ValueError("缺少出站目标会话 ID")
     parts: List[Tuple[str, Any]] = []
+    text_segments: List[str] = []
+
+    def flush_text() -> None:
+        # 宿主的文本组件属于同一条消息，空格、换行也可能是独立组件。
+        # Native 不接受纯空白消息，但正文内的空白必须原样保留。
+        text = "".join(text_segments)
+        parts.extend(("text", chunk) for chunk in _split_text(text) if chunk.strip())
+        text_segments.clear()
+
     mentions: List[str] = []
     all_members = False
     reply_id: Optional[str] = None
@@ -382,13 +391,12 @@ def outbound(
             text = segment.get("data")
             if not isinstance(text, str):
                 raise ValueError("文本消息段格式无效")
-            if text:
-                # 微信单条文本上限 16 KiB，超出会整条发送失败；
-                # 这里按字节切成多段，避免长回复直接丢失。
-                parts.extend(("text", chunk) for chunk in _split_text(text))
+            text_segments.append(text)
         elif kind in {"image", "emoji"}:
+            flush_text()
             parts.append(("image", _segment_binary(segment, max_image_bytes, "图片")))
         elif kind == "voice":
+            flush_text()
             parts.append(("voice", _segment_binary(segment, MAX_VOICE_BYTES, "语音")))
         elif kind in {"at", "at_all"}:
             # 宿主的 at 段把目标放在 data 里，早期适配器写法是直接放在段上。
@@ -411,6 +419,7 @@ def outbound(
             reply_id = reply_target or reply_id
         else:
             raise ValueError(f"WeChat Native 暂不支持发送 {kind} 消息")
+    flush_text()
     if not parts:
         raise ValueError("没有可发送的消息内容")
     if (mentions or all_members) and not is_group_thread(target):

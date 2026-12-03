@@ -443,6 +443,27 @@ def test_outbound_refuses_when_not_ready(tmp_path) -> None:
     assert result["success"] is False
 
 
+def test_outbound_sends_mention_spacing_with_body(tmp_path) -> None:
+    """宿主在 @ 后插入的空格组件应与正文一起发送。"""
+    store = plugin_module.StateStore(tmp_path / "state.db")
+    client = FakeClient()
+    instance = _build(store, FakeGateway(), client, _config())
+    message = {
+        "platform": "wechat_native",
+        "account_id": "acct",
+        "message_info": {"group_info": {"group_id": "12345@chatroom"}},
+        "raw_message": [
+            {"type": "at", "data": {"target_user_id": "wxid_member"}},
+            {"type": "text", "data": " "},
+            {"type": "text", "data": "你好"},
+        ],
+    }
+    result = plugin_module.asyncio.run(instance.send_to_platform(message))
+    assert result["success"] is True
+    sends = [call for call in client.calls if call[0] == "text"]
+    assert sends == [("text", "12345@chatroom", " 你好", {"userIds": ["wxid_member"]}, None)]
+
+
 class ComposedNameClient:
     """群资料里没有群名、成员含机器人自己的客户端替身。"""
 
