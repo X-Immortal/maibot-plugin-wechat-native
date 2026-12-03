@@ -211,7 +211,7 @@ def test_outbound_rejects_whitespace_only_message() -> None:
 
 
 @pytest.mark.parametrize("with_mention", [False, True])
-def test_outbound_whitespace_cannot_carry_media_mention(with_mention) -> None:
+def test_outbound_media_with_optional_mention(with_mention) -> None:
     message = {
         "message_info": {"group_info": {"group_id": "12345@chatroom"}},
         "raw_message": [
@@ -221,11 +221,46 @@ def test_outbound_whitespace_cannot_carry_media_mention(with_mention) -> None:
     }
     if with_mention:
         message["raw_message"].insert(0, {"type": "at", "data": {"target_user_id": "wxid_member"}})
-        with pytest.raises(ValueError, match="Native 媒体接口不支持引用或 @"):
-            outbound(message, allow_group=True, max_image_bytes=1024)
-    else:
-        _, parts, _, _ = outbound(message, allow_group=True, max_image_bytes=1024)
-        assert parts == [("image", b"image-content")]
+    _, parts, mentions, _ = outbound(message, allow_group=True, max_image_bytes=1024)
+    expected = [("text", " ")] if with_mention else []
+    assert parts == [*expected, ("image", b"image-content")]
+    assert mentions == (["wxid_member"] if with_mention else [])
+
+
+@pytest.mark.parametrize("at_type", ["at", "at_all"])
+@pytest.mark.parametrize("whitespace", [None, "", " \n\t"])
+def test_outbound_standalone_mentions_have_text_carrier(at_type, whitespace) -> None:
+    message = {
+        "message_info": {"group_info": {"group_id": "12345@chatroom"}},
+        "raw_message": [{"type": at_type, "data": {"target_user_id": "wxid_member"}}],
+    }
+    if whitespace is not None:
+        message["raw_message"].append({"type": "text", "data": whitespace})
+    _, parts, mentions, _ = outbound(message, allow_group=True, max_image_bytes=1024)
+    assert parts == [("text", " ")]
+    assert mentions == (["all"] if at_type == "at_all" else ["wxid_member"])
+
+
+def test_outbound_private_mention_does_not_create_blank_message() -> None:
+    message = {
+        "message_info": {"additional_config": {"platform_io_target_user_id": "wxid_friend"}},
+        "raw_message": [{"type": "at", "data": {"target_user_id": "wxid_member"}}],
+    }
+    with pytest.raises(ValueError, match="没有可发送的消息内容"):
+        outbound(message, allow_group=True, max_image_bytes=1024)
+
+
+def test_outbound_media_quote_still_requires_visible_content() -> None:
+    message = {
+        "message_info": {"group_info": {"group_id": "12345@chatroom"}},
+        "raw_message": [
+            {"type": "reply", "data": {"target_message_id": "msg-2"}},
+            {"type": "text", "data": " "},
+            {"type": "image", "binary_data_base64": base64.b64encode(b"image-content").decode()},
+        ],
+    }
+    with pytest.raises(ValueError, match="Native 媒体接口不支持引用"):
+        outbound(message, allow_group=True, max_image_bytes=1024)
 
 
 def test_outbound_private_uses_target_user() -> None:

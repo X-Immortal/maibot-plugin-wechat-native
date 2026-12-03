@@ -377,7 +377,7 @@ def outbound(
 
     def flush_text() -> None:
         # 宿主的文本组件属于同一条消息，空格、换行也可能是独立组件。
-        # Native 不接受纯空白消息，但正文内的空白必须原样保留。
+        # 跳过没有可见正文的发送段；纯 @ 在收集完目标后单独处理。
         text = "".join(text_segments)
         parts.extend(("text", chunk) for chunk in _split_text(text) if chunk.strip())
         text_segments.clear()
@@ -420,8 +420,6 @@ def outbound(
         else:
             raise ValueError(f"WeChat Native 暂不支持发送 {kind} 消息")
     flush_text()
-    if not parts:
-        raise ValueError("没有可发送的消息内容")
     if (mentions or all_members) and not is_group_thread(target):
         mentions = []
         all_members = False
@@ -430,8 +428,15 @@ def outbound(
     if all_members:
         # 用保留值表示 @全体成员，由发送层翻译成 Native 的 {"all": True}。
         mentions = ["all"]
-    if parts and not any(part[0] == "text" for part in parts) and (mentions or reply_id):
-        raise ValueError("Native 媒体接口不支持引用或 @，请在消息中添加文本承载这些信息")
+    has_text = any(part[0] == "text" for part in parts)
+    if mentions and not has_text:
+        # Native 要求非空 text，再在句首渲染 @昵称；空格只承载真实的 @ 提醒。
+        parts.insert(0, ("text", " "))
+        has_text = True
+    if not parts:
+        raise ValueError("没有可发送的消息内容")
+    if not has_text and reply_id:
+        raise ValueError("Native 媒体接口不支持引用，请在消息中添加文本承载引用")
     return target, parts, mentions, reply_id
 
 
