@@ -4,7 +4,7 @@
 """
 
 from typing import Any, Dict, List
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import base64
 import hashlib
@@ -12,6 +12,7 @@ import os
 import sys
 from datetime import datetime, timezone
 
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -491,3 +492,44 @@ def test_member_name_cache_is_scoped_per_group(tmp_path) -> None:
     second = plugin_module.asyncio.run(instance._member_name(client, "2@chatroom", "wxid_member"))
     assert first == "甲群昵称"
     assert second == "乙群昵称"
+
+
+@pytest.mark.parametrize("preview_ok", [True, False])
+def test_wxgf_uses_validated_preview_and_keeps_other_segments(tmp_path, preview_ok) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    def png(color: str) -> bytes:
+        buffer = BytesIO()
+        Image.new("RGB", (2, 2), color).save(buffer, "PNG")
+        return buffer.getvalue()
+
+    preview, other = png("red"), png("blue")
+    client = plugin_module.NativeClient("http://localhost", "acct", "token")
+    wxgf = {
+        "kind": "image",
+        "id": "wxgf",
+        "contentType": "image/x-wxgf",
+        "preview": {"contentType": "image/png", "sha256": hashlib.sha256(preview).hexdigest()},
+    }
+    items = [wxgf, {"kind": "image", "id": "unknown"}, {"kind": "image", "id": "other"}]
+    client.media_assets = AsyncMock(return_value={"items": items})
+    client.media_content = AsyncMock(
+        side_effect=[
+            (preview if preview_ok else b"invalid", "image/png"),
+            (b"wxgf-invalid", "image/x-wxgf"),
+            (other, "image/png"),
+        ]
+    )
+    store = plugin_module.StateStore(tmp_path / "state.db")
+    gateway = FakeGateway()
+    native = _config(enable_media=True)
+    instance = _build(store, gateway, client, native)
+    plugin_module.asyncio.run(instance._receive_message(_raw(type=3), store))
+
+    client.media_content.assert_any_await("wxgf", preview=True, max_bytes=native.max_image_bytes)
+    segments = gateway.messages[0]["raw_message"]
+    assert any(s["type"] == "text" and s["data"] == "你好" for s in segments)
+    images = [base64.b64decode(s["binary_data_base64"]) for s in segments if s["type"] == "image"]
+    assert images == ([preview, other] if preview_ok else [other])

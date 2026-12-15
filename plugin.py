@@ -1165,7 +1165,7 @@ class WeChatNativePlugin(MaiBotPlugin):
             filename = str(item.get("fileName") or "")
             try:
                 if kind == "image":
-                    data, _ = await client.media_content(asset_id, max_bytes=native.max_image_bytes)
+                    data = await client.download_image_asset(item, max_bytes=native.max_image_bytes, quoted=False)
                     images.append(data)
                 elif kind == "sticker":
                     # 表情本身就是这条消息的内容（type=47 的 body 是 null），

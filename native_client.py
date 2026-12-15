@@ -1406,7 +1406,7 @@ class NativeClient:
             current = None
             await asyncio.sleep(self.poll_interval)
 
-    async def _download_validated_asset(
+    async def download_image_asset(
         self, asset: dict, *, max_bytes: int, quoted: bool, guard=None
     ) -> bytes:
         _check_guard(guard)
@@ -1541,7 +1541,7 @@ class NativeClient:
                 for asset in high_available:
                     tried_ids.add(asset["id"])
                     try:
-                        return await self._download_validated_asset(
+                        return await self.download_image_asset(
                             asset, max_bytes=max_bytes, quoted=quoted, guard=guard
                         )
                     except MediaError as error:
@@ -1635,7 +1635,7 @@ class NativeClient:
                             for asset in refreshed_high:
                                 tried_ids.add(asset["id"])
                                 try:
-                                    return await self._download_validated_asset(
+                                    return await self.download_image_asset(
                                         asset, max_bytes=max_bytes, quoted=quoted, guard=guard
                                     )
                                 except MediaError as error:
@@ -1664,7 +1664,7 @@ class NativeClient:
                 for asset in fallbacks:
                     tried_ids.add(asset["id"])
                     try:
-                        return await self._download_validated_asset(
+                        return await self.download_image_asset(
                             asset, max_bytes=max_bytes, quoted=quoted, guard=guard
                         )
                     except MediaError as error:
